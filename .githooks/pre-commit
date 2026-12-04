@@ -40,23 +40,35 @@ trap 'exit 130' INT
 trap 'exit 131' QUIT
 trap 'exit 143' TERM
 
-# write-tree refreshes its index, including when Git supplied a partial commit's temporary index.
+# Keep write-tree's cache-tree update out of the index Git is committing.
 cp "$(git rev-parse --git-path index)" "$snapshot/index"
-tree=$(GIT_INDEX_FILE="$snapshot/index" git write-tree)
-parent=()
-if git rev-parse --verify --quiet HEAD >/dev/null; then
-  parent=(-p HEAD)
-fi
-commit=$(git commit-tree "${parent[@]+"${parent[@]}"}" -m 'Rust pre-commit snapshot' "$tree")
+snapshot_tree=$(GIT_INDEX_FILE="$snapshot/index" git write-tree)
+snapshot_commit=$(
+  set -e
+  snapshot_parent=()
+  if git rev-parse --quiet --verify HEAD >/dev/null; then
+    snapshot_parent=(-p HEAD)
+  fi
+  # During a merge, give the snapshot commit HEAD and every MERGE_HEAD entry as parents, so checks that judge history see the merge.
+  merge_head_file=$(git rev-parse --git-path MERGE_HEAD)
+  if [[ -f $merge_head_file ]]; then
+    while IFS= read -r merge_parent; do
+      if [[ -n $merge_parent ]]; then
+        snapshot_parent+=(-p "$merge_parent")
+      fi
+    done < "$merge_head_file"
+  fi
+  git commit-tree "${snapshot_parent[@]+"${snapshot_parent[@]}"}" -m "pre-commit snapshot" "$snapshot_tree"
+)
 
-for variable in $(git rev-parse --local-env-vars); do
-  case "$variable" in
+# Checks resolve git from the snapshot; like git entering a submodule, they keep `git -c` settings.
+for git_local_env_var in $(git rev-parse --local-env-vars); do
+  case "$git_local_env_var" in
     GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT) ;;
-    *) unset "$variable" ;;
+    *) unset "$git_local_env_var" ;;
   esac
 done
-git --git-dir="$git_common_dir" -c worktree.useRelativePaths=false -c core.hooksPath=/dev/null \
-  -c core.sparseCheckout=false worktree add --quiet --detach "$snapshot/tree" "$commit"
+git --git-dir="$git_common_dir" -c worktree.useRelativePaths=false -c core.hooksPath=/dev/null -c core.sparseCheckout=false worktree add --quiet --detach "$snapshot/tree" "$snapshot_commit"
 (
   cd "$snapshot/tree"
   cargo fmt --all --check
