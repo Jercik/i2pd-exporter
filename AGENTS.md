@@ -297,6 +297,6 @@ Run it as `npx --yes --@j4k-oss:registry=https://code.j4k.dev/api/packages/j4k-o
 
 # Rule: Upgrade Dependencies with `cargo update`
 
-Run `cargo update` to upgrade dependencies to the latest versions allowed by existing SemVer ranges; this modifies `Cargo.lock` only. Edit `Cargo.toml` only to change the range itself, such as bumping `serde = "1.0"` to `serde = "2.0"`.
+Run `cargo update` from inside the Cargo project you intend to upgrade. It updates the whole workspace’s `Cargo.lock` within the existing SemVer ranges, even from a member directory. Use `cargo update -p <package>` for a specific dependency. Edit `Cargo.toml` only to change the range itself, such as bumping `serde = "1.0"` to `serde = "2.0"`.
 
 For `0.x` versions, Cargo treats minor bumps as breaking — `"0.12"` reaches `0.12.x`, never `0.13.0`.
