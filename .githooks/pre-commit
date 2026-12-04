@@ -19,7 +19,48 @@ if git diff --cached --quiet -- . "${ignored_staged_paths[@]}"; then
   exit 0
 fi
 
-if command -v cargo >/dev/null 2>&1; then
-  cargo fmt --all --check
-  cargo clippy --locked --all-targets --all-features -- -D warnings
+if ! command -v cargo >/dev/null 2>&1; then
+  printf '%s\n' 'cargo is required to run the Rust pre-commit checks.' >&2
+  exit 127
 fi
+
+git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+# Cargo and rustup search parent directories for configuration, so a shared temp directory is not a suitable parent.
+user_home=$(cd "${HOME:?}" && pwd -P)
+snapshot=$(mktemp -d "$user_home/.rust-pre-commit.XXXXXX")
+cleanup() {
+  if [[ -f $snapshot/tree/.git ]]; then
+    git --git-dir="$git_common_dir" worktree remove --force --force "$snapshot/tree"
+  fi
+  rm -rf "${snapshot:?}"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 131' QUIT
+trap 'exit 143' TERM
+
+# write-tree refreshes its index, including when Git supplied a partial commit's temporary index.
+cp "$(git rev-parse --git-path index)" "$snapshot/index"
+tree=$(GIT_INDEX_FILE="$snapshot/index" git write-tree)
+parent=()
+if git rev-parse --verify --quiet HEAD >/dev/null; then
+  parent=(-p HEAD)
+fi
+commit=$(git commit-tree "${parent[@]+"${parent[@]}"}" -m 'Rust pre-commit snapshot' "$tree")
+
+for variable in $(git rev-parse --local-env-vars); do
+  case "$variable" in
+    GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT) ;;
+    *) unset "$variable" ;;
+  esac
+done
+git --git-dir="$git_common_dir" -c worktree.useRelativePaths=false -c core.hooksPath=/dev/null \
+  -c core.sparseCheckout=false worktree add --quiet --detach "$snapshot/tree" "$commit"
+(
+  cd "$snapshot/tree"
+  cargo fmt --all --check
+  # Shared Cargo fingerprints can mark another checkout's older, different source as fresh.
+  cargo clippy --locked --target-dir ../target --config 'build.build-dir="../target"' \
+    --all-targets --all-features -- -D warnings
+)
