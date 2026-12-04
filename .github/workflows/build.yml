@@ -43,7 +43,7 @@ jobs:
       - name: Build binary
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --verbose --release --target ${{ matrix.target }}
+        run: cargo build --locked --verbose --release --target ${{ matrix.target }}
 
       - name: Package binary (Linux/macOS)
         if: runner.os == 'Linux' || runner.os == 'macOS'
