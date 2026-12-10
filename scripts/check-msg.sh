@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Rendered by j4k-align from https://code.j4k.dev/j4k/align/src/branch/main/templates/repo/check-msg.sh.hbs
-# Direct edits are drift and are overwritten on the next targeted `--fix`; edit the template.
+# Generated file. Edit the source template instead.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
