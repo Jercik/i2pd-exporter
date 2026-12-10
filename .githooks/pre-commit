@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Rendered by j4k-align from https://code.j4k.dev/j4k/align/src/branch/main/templates/repo/githook-pre-commit-rust.sh.hbs
-# Direct edits are drift and are overwritten on the next targeted `--fix`; edit the template.
+# Generated file. Edit the source template instead.
 # Native Git hook - enable with: git config core.hooksPath .githooks
 set -euo pipefail
 
@@ -61,7 +60,7 @@ snapshot_commit=$(
   git commit-tree "${snapshot_parent[@]+"${snapshot_parent[@]}"}" -m "pre-commit snapshot" "$snapshot_tree"
 )
 
-# Checks resolve git from the snapshot; like git entering a submodule, they keep `git -c` settings.
+# An inherited index can make checks read the caller's staged files. Dropping the caller's core.autocrlf override can change line endings in the snapshot.
 for git_local_env_var in $(git rev-parse --local-env-vars); do
   case "$git_local_env_var" in
     GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT) ;;

@@ -1,13 +1,11 @@
 ---
-# Rendered by j4k-align from https://code.j4k.dev/j4k/align/src/branch/main/templates/workflows/test-rust.yml.hbs
-# Direct edits are drift and are overwritten on the next targeted `--fix`; edit the template.
+# Generated file. Edit the source template instead.
 name: Test
 
 on:
   push:
     branches: ["main"]
   pull_request:
-    branches: ["main"]
 
 env:
   CARGO_TERM_COLOR: always
