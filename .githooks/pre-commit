@@ -60,7 +60,7 @@ snapshot_commit=$(
   git commit-tree "${snapshot_parent[@]+"${snapshot_parent[@]}"}" -m "pre-commit snapshot" "$snapshot_tree"
 )
 
-# An inherited index can make checks read the caller's staged files. Dropping the caller's core.autocrlf override can change line endings in the snapshot.
+# An inherited index makes `git worktree add` fail or overwrite the index being committed. Dropping the caller's core.autocrlf override can change line endings in the snapshot.
 for git_local_env_var in $(git rev-parse --local-env-vars); do
   case "$git_local_env_var" in
     GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT) ;;
