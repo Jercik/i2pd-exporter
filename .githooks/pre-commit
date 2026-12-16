@@ -48,7 +48,7 @@ snapshot_commit=$(
   if git rev-parse --quiet --verify HEAD >/dev/null; then
     snapshot_parent=(-p HEAD)
   fi
-  # During a merge, give the snapshot commit HEAD and every MERGE_HEAD entry as parents, so checks that judge history see the merge.
+  # With only one parent, history checks would mistake a merge for an ordinary commit.
   merge_head_file=$(git rev-parse --git-path MERGE_HEAD)
   if [[ -f $merge_head_file ]]; then
     while IFS= read -r merge_parent; do
@@ -60,7 +60,9 @@ snapshot_commit=$(
   git commit-tree "${snapshot_parent[@]+"${snapshot_parent[@]}"}" -m "pre-commit snapshot" "$snapshot_tree"
 )
 
-# An inherited index makes `git worktree add` fail or overwrite the index being committed. Dropping the caller's core.autocrlf override can change line endings in the snapshot.
+# An inherited index makes `git worktree add` fail or overwrite the index being committed.
+# Clearing Git's config variables can discard the caller's core.autocrlf override
+# and change line endings in the snapshot.
 for git_local_env_var in $(git rev-parse --local-env-vars); do
   case "$git_local_env_var" in
     GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT) ;;
@@ -70,8 +72,36 @@ done
 git --git-dir="$git_common_dir" -c worktree.useRelativePaths=false -c core.hooksPath=/dev/null -c core.sparseCheckout=false worktree add --quiet --detach "$snapshot/tree" "$snapshot_commit"
 (
   cd "$snapshot/tree"
+  export RUSTUP_AUTO_INSTALL="0" RUSTUP_TOOLCHAIN="1.99.1" RUSTC="rustc"
+  if command -v rustup >/dev/null 2>&1; then
+    pinned_cargo=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo)
+    export PATH="${pinned_cargo%/*}:$PATH"
+  fi
+  rust_version_error() {
+    printf 'Expected the Rust %s toolchain with clippy and rustfmt; got %s. Check PATH and install the matching components.\n' "1.99.1" "$1" >&2
+    exit 1
+  }
+  compiler=$(rustc -vV)
+  release=$(printf '%s\n' "$compiler" | sed -n 's/^release: //p')
+  revision=$(printf '%s\n' "$compiler" | sed -n 's/^commit-hash: \([0-9a-f]\{10\}\)[0-9a-f]\{30\}$/\1/p')
+  [ "$release" = "1.99.1" ] && [ -n "$revision" ] || rust_version_error "$compiler"
+  cargo_version=$(cargo -V)
+  case "$cargo_version" in
+    "cargo 1.99.1 "*) ;;
+    *) rust_version_error "$cargo_version" ;;
+  esac
+  # Cargo subcommands can come from another installation on PATH.
+  clippy=$(cargo clippy -V)
+  formatter=$(cargo fmt --version)
+  case "$clippy" in
+    "clippy "*" ($revision "*) ;;
+    *) rust_version_error "$clippy" ;;
+  esac
+  case "$formatter" in
+    "rustfmt "*" ($revision "*) ;;
+    *) rust_version_error "$formatter" ;;
+  esac
   cargo fmt --all --check
   # Shared Cargo fingerprints can mark another checkout's older, different source as fresh.
-  cargo clippy --locked --target-dir ../target --config 'build.build-dir="../target"' \
-    --all-targets --all-features -- -D warnings
+  cargo clippy --workspace --locked --target-dir ../target --config 'build.build-dir="../target"' --all-targets --all-features -- -D warnings -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented
 )
