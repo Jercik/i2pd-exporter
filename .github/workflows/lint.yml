@@ -9,6 +9,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTUP_AUTO_INSTALL: "0"
+  RUSTUP_TOOLCHAIN: "1.99.1"
+  RUSTC: "rustc"
 
 jobs:
   lint:
@@ -17,10 +20,39 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Rust toolchain (with components)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@master
         with:
-          components: clippy, rustfmt
+          toolchain: "1.99.1"
+          components: clippy,rustfmt
+
+      - name: Verify Rust toolchain
+        run: |
+          set -eu
+          rust_version_error() {
+            printf 'Expected the Rust %s toolchain with clippy and rustfmt; got %s. Check PATH and install the matching components.\n' "1.99.1" "$1" >&2
+            exit 1
+          }
+          compiler=$(rustc -vV)
+          release=$(printf '%s\n' "$compiler" | sed -n 's/^release: //p')
+          revision=$(printf '%s\n' "$compiler" | sed -n 's/^commit-hash: \([0-9a-f]\{10\}\)[0-9a-f]\{30\}$/\1/p')
+          [ "$release" = "1.99.1" ] && [ -n "$revision" ] || rust_version_error "$compiler"
+          cargo_version=$(cargo -V)
+          case "$cargo_version" in
+            "cargo 1.99.1 "*) ;;
+            *) rust_version_error "$cargo_version" ;;
+          esac
+          # Cargo subcommands can come from another installation on PATH.
+          clippy=$(cargo clippy -V)
+          formatter=$(cargo fmt --version)
+          case "$clippy" in
+            "clippy "*" ($revision "*) ;;
+            *) rust_version_error "$clippy" ;;
+          esac
+          case "$formatter" in
+            "rustfmt "*" ($revision "*) ;;
+            *) rust_version_error "$formatter" ;;
+          esac
 
       - name: Restore cargo registry
         id: cargo-cache
@@ -33,17 +65,15 @@ jobs:
           key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Fetch dependencies
-        # Fetches every package in the lockfile, not just the ones this job builds, so each job sharing the key saves the same registry.
         run: cargo fetch --locked
 
       - name: rustfmt check
         run: cargo fmt --all --check
 
       - name: clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented
 
       - name: Save cargo registry
-        # Last step, so it saves only after the whole job succeeded.
         if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
