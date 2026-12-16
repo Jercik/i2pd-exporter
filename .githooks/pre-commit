@@ -19,7 +19,7 @@ if git diff --cached --quiet -- . "${ignored_staged_paths[@]}"; then
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
-  printf '%s\n' 'cargo is required to run the Rust pre-commit checks.' >&2
+  printf '%s\n' 'cargo from Rust 1.99.1 is required to run the Rust pre-commit checks. Run: rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt' >&2
   exit 127
 fi
 
@@ -74,32 +74,36 @@ git --git-dir="$git_common_dir" -c worktree.useRelativePaths=false -c core.hooks
   cd "$snapshot/tree"
   export RUSTUP_AUTO_INSTALL="0" RUSTUP_TOOLCHAIN="1.99.1" RUSTC="rustc"
   if command -v rustup >/dev/null 2>&1; then
-    pinned_cargo=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo)
+    pinned_cargo=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" cargo) || {
+      printf 'Missing Cargo for Rust %s. Run: rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt\n' "$RUSTUP_TOOLCHAIN" >&2
+      exit 1
+    }
     export PATH="${pinned_cargo%/*}:$PATH"
   fi
   rust_version_error() {
-    printf 'Expected the Rust %s toolchain with clippy and rustfmt; got %s. Check PATH and install the matching components.\n' "1.99.1" "$1" >&2
+    printf 'Expected the Rust %s toolchain; %s. Check PATH and the installed tools. Run: rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt\n' "1.99.1" "$1" >&2
     exit 1
   }
-  compiler=$(rustc -vV)
+  compiler=$(rustc -vV) || rust_version_error 'rustc -vV failed'
   release=$(printf '%s\n' "$compiler" | sed -n 's/^release: //p')
-  revision=$(printf '%s\n' "$compiler" | sed -n 's/^commit-hash: \([0-9a-f]\{10\}\)[0-9a-f]\{30\}$/\1/p')
-  [ "$release" = "1.99.1" ] && [ -n "$revision" ] || rust_version_error "$compiler"
-  cargo_version=$(cargo -V)
+  [ "$release" = "1.99.1" ] || rust_version_error "got $compiler"
+  cargo_version=$(cargo -V) || rust_version_error 'cargo -V failed'
   case "$cargo_version" in
     "cargo 1.99.1 "*) ;;
-    *) rust_version_error "$cargo_version" ;;
+    *) rust_version_error "got $cargo_version" ;;
   esac
   # Cargo subcommands can come from another installation on PATH.
-  clippy=$(cargo clippy -V)
-  formatter=$(cargo fmt --version)
+  revision=$(printf '%s\n' "$compiler" | sed -n 's/^commit-hash: \([0-9a-f]\{10\}\)[0-9a-f]\{30\}$/\1/p')
+  [ -n "$revision" ] || rust_version_error "missing rustc commit hash in $compiler"
+  clippy=$(cargo clippy -V) || rust_version_error 'cargo clippy -V failed'
   case "$clippy" in
     "clippy "*" ($revision "*) ;;
-    *) rust_version_error "$clippy" ;;
+    *) rust_version_error "got $clippy" ;;
   esac
+  formatter=$(cargo fmt --version) || rust_version_error 'cargo fmt --version failed (rustfmt required)'
   case "$formatter" in
     "rustfmt "*" ($revision "*) ;;
-    *) rust_version_error "$formatter" ;;
+    *) rust_version_error "got $formatter" ;;
   esac
   cargo fmt --all --check
   # Shared Cargo fingerprints can mark another checkout's older, different source as fresh.
