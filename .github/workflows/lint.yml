@@ -71,8 +71,10 @@ jobs:
       - name: rustfmt check
         run: cargo fmt --all --check
 
-      - name: clippy
-        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented
+      - name: Clippy (default features)
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented -D clippy::undocumented_unsafe_blocks
+      - name: Clippy (all features)
+        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented -D clippy::undocumented_unsafe_blocks
 
       - name: Save cargo registry
         if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
