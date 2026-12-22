@@ -1,3 +1,5 @@
+This file is generated. To change it, edit the shared rules or this repository's `.agents/rules/`, then regenerate it.
+
 # Rule: Read the Startup Files First
 
 Read @README.md before taking any action.
@@ -15,13 +17,13 @@ Pass values as arguments, never as part of the program given to `sh -c`, `bash -
 
 ```bash
 # Log both formatter output and xargs diagnostics.
-find . -name '*.js' -print0 | xargs -0 "${cmd[@]}" >> format.log 2>&1
+find . -type f -name '*.js' -print0 | xargs -0 -r "${cmd[@]}" >> format.log 2>&1
 
 # To log only the formatter, redirect inside a fixed shell program.
-find . -name '*.js' -print0 | xargs -0 sh -c 'exec "$@" >> format.log 2>&1' _ "${cmd[@]}"
+find . -type f -name '*.js' -print0 | xargs -0 -r sh -c 'exec "$@" >> format.log 2>&1' _ "${cmd[@]}"
 ```
 
-The `_` fills `$0` so `"$@"` starts with the executable.
+`-r` prevents GNU `xargs` from running the formatter when no files match. The `_` fills `$0` so `"$@"` starts with the executable.
 
 SSH joins remote command arguments with spaces and the remote shell parses that text again. A local array alone cannot preserve argument boundaries there. Keep the remote command fixed. If it needs a variable argument, have a remote script read the value from stdin and pass it as a quoted argument. For a command that accepts stdin directly: `printf '%s' "$value" | ssh host consume-value`.
 
@@ -93,11 +95,13 @@ When deciding what to test, writing or reviewing tests, or fixing a bug even wit
 Call the Skill tool with `test-guidelines`.
 If that tool isn't available, load the skill directly.
 
-# Rule: Use `repoq` for Repository Queries and Pull Request Creation
+# Rule: Use `repoq` for Queries and PR Creation, Git and Forge CLIs for Other Changes
 
 Use `repoq` for repository queries instead of parsing Git or forge CLI output. Prefer `--json` where supported. Check `repoq <command> --help` for the command's inputs and limitations.
 
-Open pull requests with `repoq pr create`. Supply the body with `--body-file <path>` or use `--body-file -` for stdin. Whenever a heredoc supplies the body, even through a file, quote the delimiter (`<<'EOF'`) to prevent shell expansion. Use Git to commit, push and merge. For other forge changes such as editing issues and releases, use `gh` or `fgj` for the detected provider.
+Open pull requests with `repoq pr create`. Supply the body with `--body-file <path>` or use `--body-file -` for stdin. Whenever a heredoc supplies the body, even through a file, quote the delimiter (`<<'EOF'`) to prevent shell expansion.
+
+Use Git for commits, pushes and local merges. For other forge changes, including merging pull requests and editing issues or releases, use `gh` for GitHub or `fgj` for Forgejo. With `fgj pr merge`, pass `--merge-method squash` unless the repository requires another method. Omitting the flag requests a merge commit.
 
 If `repoq` is missing, report that instead of installing it or using `npx`.
 
@@ -105,4 +109,4 @@ If `repoq` is missing, report that instead of installing it or using `npx`.
 
 Run `cargo update` from inside the Cargo project you intend to upgrade. It updates the whole workspace's `Cargo.lock` within the existing SemVer ranges, even from a member directory. Use `cargo update -p <package>` for a specific dependency. Edit `Cargo.toml` only to change the range itself, such as bumping `serde = "1.0"` to `serde = "2.0"`.
 
-With Cargo’s default caret requirements, `"0.12"` allows `0.12.x` but not `0.13.0`, and `"0.0.3"` excludes even `0.0.4`.
+With Cargo's default caret requirements, `"0.12"` allows `0.12.x` but not `0.13.0`, and `"0.0.3"` excludes even `0.0.4`.
