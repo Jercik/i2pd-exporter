@@ -1,68 +1,46 @@
+This file is generated. To change it, edit the shared rules or this repository's `.agents/rules/`, then regenerate it.
+
 # Rule: Read the Startup Files First
 
 Read @README.md before taking any action.
 
 # Rule: Execute Commands from Arrays, Not Strings
 
-## Store commands in arrays, not strings
-
-When Bash expands a string variable, quotes inside become literal characters and whitespace triggers word splitting:
+Keep each argument in a separate array element. Quotes stored inside a string don't group words when Bash expands it.
 
 ```bash
-# BAD
-CMD="echo \"hello world\""
-$CMD  # outputs: "hello world" (with literal quotes)
-
-# GOOD: array preserves argument boundaries
-CMD=(echo "hello world")
-"${CMD[@]}"  # outputs: hello world
+cmd=(formatter --write --)
+"${cmd[@]}" "$file"
 ```
 
-## Never interpolate variables into shell strings
-
-Variables interpolated into shell strings — `sh -c`, `bash -c`, `eval`, `ssh host` — are reparsed by the shell. Characters like `$(...)`, backticks, or `;` in the value execute as code — an injection vector:
+Pass values as arguments, never as part of the program given to `sh -c`, `bash -c`, `eval` or `ssh host`. Even a trusted filename can contain shell syntax.
 
 ```bash
-# BAD: if VAR contains $(malicious), it executes
-sh -c "$VAR --write"
+# Log both formatter output and xargs diagnostics.
+find . -type f -name '*.js' -print0 | xargs -0 -r "${cmd[@]}" >> format.log 2>&1
 
-# GOOD: direct execution, no shell interpretation
-"${CMD[@]}" --write
-
-# GOOD: with xargs, execute the array directly
-find . -name '*.js' -print0 | xargs -0 "${CMD[@]}" --write --
+# To log only the formatter, redirect inside a fixed shell program.
+find . -type f -name '*.js' -print0 | xargs -0 -r sh -c 'exec "$@" >> format.log 2>&1' _ "${cmd[@]}"
 ```
 
-When you need shell features (pipes, redirects), use the `exec "$@"` pattern to pass arguments as positional parameters instead of interpolating them:
+`-r` prevents GNU `xargs` from running the formatter when no files match. The `_` fills `$0` so `"$@"` starts with the executable.
 
-```bash
-# GOOD: arguments passed as $@, not interpolated into the string; the redirect is why sh -c is needed
-find . -name '*.js' -print0 | xargs -0 sh -c 'exec "$@" >> format.log 2>&1' _ "${CMD[@]}" --write --
-```
+SSH joins remote command arguments with spaces and the remote shell parses that text again. A local array alone cannot preserve argument boundaries there. Keep the remote command fixed. If it needs a variable argument, have a remote script read the value from stdin and pass it as a quoted argument. For a command that accepts stdin directly: `printf '%s' "$value" | ssh host consume-value`.
 
-The `_` occupies `$0` (the script name), leaving `$@` for the command and arguments.
+# Rule: Choose a Supported Container Platform
+
+On an arm64 host, inspect each image from `code.j4k.dev` before pulling or running it. Run `docker manifest inspect -v` on the exact reference, including any pinned digest. Read each `Descriptor.platform` and resolve inspection errors before choosing a platform. Run the image natively if it supports `linux/arm64`. If the image supports `linux/amd64` but not `linux/arm64`, pass `--platform linux/amd64` to `docker run` or set `platform: linux/amd64` on the Compose service.
+
+For a local build, check the base image manifests and the architecture of downloaded tools, binaries and libraries in every stage the build uses.
+
+- For stages that inherit the output platform, prefer the host platform if all those stages support it. Otherwise use `--platform linux/amd64` only if all of them support amd64. If neither platform works, stop and identify the conflicting inputs.
+- For stages pinned to another platform, including `FROM --platform=$BUILDPLATFORM`, check tools against the stage platform. Check binaries and libraries copied into the output image against the output platform.
+
+If a Containerfile has arm64 branches, keep them even when the release publishes only amd64.
 
 # Rule: Prefer Debian Slim Over Alpine Base Images
 
 Use `-slim` Debian variants (e.g. `node:26-bookworm-slim`, `python:3.12-slim-bookworm`) as container base images — Alpine's musl libc breaks glibc prebuilt binaries and forces native-module rebuilds, and the base-image size savings become marginal once app dependencies land.
-
-# Rule: Run amd64-Only Images Under Emulation on arm64 Hosts
-
-On an arm64 machine, inspect each image from `code.j4k.dev` before pulling or running it. Run `docker manifest inspect -v` on the exact reference, including any pinned digest. Read each `Descriptor.platform` and resolve inspection errors before choosing a platform.
-
-If the image supports `linux/arm64`, run it natively. If it supports `linux/amd64` but not `linux/arm64`, pass `--platform linux/amd64` to `docker run` or set `platform: linux/amd64` on the Compose service.
-
-Build Containerfiles natively on local machines; an arm64 build is allowed. When a stage builds `FROM` any image whose manifest lacks `linux/arm64`, build with `--platform linux/amd64` instead. Retain the Containerfile's `arm64` branches: native arm64 builds exercise them even when the package does not publish arm64.
-
-## Publishing both platforms
-
-For OCI publishing managed by `j4k-align`, the default is `linux/amd64` only. Keep `linux/amd64` in the list so existing x86-64 consumers can still run the image natively. To add arm64 support, set the relevant platform list to `["linux/amd64", "linux/arm64"]`:
-
-- Standalone Rust service without a root `package.json`: on Forgejo, first configure the root `Containerfile` to cross-compile the arm64 binary for `aarch64-unknown-linux-gnu` in a `FROM --platform=$BUILDPLATFORM` stage. Set `oci-platforms` under `[package.metadata.j4k]` in the root `Cargo.toml`.
-- Single-package Node repository: set `j4k.alignOciPlatforms` in the root `package.json`.
-- pnpm workspace: set `j4k.alignOciPlatforms` in the member’s `package.json`.
-
-For a standalone Rust service or a single-package Node repository, run `j4k-align --fix` and check the platforms in the regenerated publish workflow. Resolve any remaining audit failures before release; the command does not write the Rust cross-compilation stage. Workspace releases read the member’s settings at release time, so no regeneration is needed. After the next image release, inspect the published manifest as above and confirm both platforms.
 
 # Rule: Set the Container UID in the Orchestrator, Not the Image
 
@@ -76,78 +54,21 @@ When writing an image's `USER` or writable paths, a launcher's user, group, or v
 
 # Rule: File Naming Matches Contents
 
-Name files for what the module does: verb-noun or domain-role names, matching the primary export — `calculateUsageRate` goes in `calculate-usage-rate.ts`. Use kebab-case in TypeScript and JavaScript; in other languages, match the repository's existing files of the same kind. Wherever a toolchain reads meaning into a name, its convention wins: Go's `_test.go` and `_linux.go` suffixes, pytest's default `test_*.py` pattern, and Rust and Python modules imported by name, which must be identifiers.
+Name the file for its primary export, operation or domain role. Split unrelated responsibilities. Avoid generic names like `utils`. Add a role suffix only when it distinguishes modules, such as a CLI and the operation it calls.
 
-## Checklist
-
-- One responsibility per file; if the name needs two verbs, split it.
-- Align with functional core/imperative shell conventions:
-  - Functional core: `calculate-…`, `validate-…`, `parse-…`, `format-…`, `aggregate-…`
-  - Imperative shell: `…-route.ts`, `…-handler.ts`, `…-job.ts`, `…-cli.ts`, `…-script.ts`
-- Prefer specific domain nouns; avoid generic bucket file names like `utils`, `helpers`, `core`, `data`, `math`.
-- Use role suffixes (`-service`, `-repository`) only when they clarify architecture.
-
-Example: A file named `usage.core.ts` containing both fetching and aggregation logic should be split into `fetch-service-usage.ts` and `aggregate-usage.ts`.
+Follow toolchain requirements first, then language rules, then the repository's conventions for similar files. Use kebab-case for TypeScript and JavaScript unless the toolchain requires another name.
 
 # Rule: Separate the Functional Core from the Imperative Shell
 
-Separate business logic from side effects by organizing code into a functional core and an imperative shell. The functional core contains pure functions that operate only on provided data, free of I/O, database calls, or state mutations. The imperative shell handles all side effects and orchestrates the core.
+Keep business decisions in pure functions. If testing a decision requires a database or clock, extract a function that takes the relevant values as arguments. Keep I/O and changes to external state in the calling code (the imperative shell).
 
-The payoff: the shell can change — a different database, queue, or framework — without touching business rules, and core functions work in any context. When unsure where a function belongs, ask what its test would need: a mock, a database, or a clock means shell; plain values mean core.
-
-**Functional core:** filtering, mapping, calculations, validation, parsing, formatting, business rule evaluation.
-
-**Imperative shell:** HTTP handlers, database queries, file I/O, API calls, message queue operations, CLI entry points.
-
-```ts
-// BAD: Logic and side effects mixed
-function sendUserExpiryEmail(): void {
-  for (const user of db.getUsers()) {
-    if (user.subscriptionEndDate > new Date()) continue;
-    if (user.isFreeTrial) continue;
-    email.send(user.email, `Your account has expired, ${user.name}.`);
-  }
-}
-
-// GOOD: Functional core (pure, testable)
-function getExpiredUsers(users: User[], cutoff: Date): User[] {
-  return users.filter((user) => user.subscriptionEndDate <= cutoff && !user.isFreeTrial);
-}
-
-function generateExpiryEmails(users: User[]): Array<[string, string]> {
-  return users.map((user) => [user.email, `Your account has expired, ${user.name}.`]);
-}
-
-// Imperative shell (orchestrates side effects)
-email.bulkSend(generateExpiryEmails(getExpiredUsers(db.getUsers(), new Date())));
-```
+For example, the imperative shell fetches users, reads the clock and sends emails. Pure functions use the cutoff time to select expired accounts, exclude free trials and compose the messages.
 
 # Rule: Parse, Don't Validate
 
-When checking input data, return a refined type that preserves the knowledge gained — don't just validate and discard. Validation functions that return `void` or a bare `boolean` force callers to re-check conditions or handle "impossible" cases the compiler could rule out — and a check whose result nothing consumes is easy to forget entirely.
+Parse external input at the boundary. Return a domain type that preserves what the parser established rather than a boolean that leaves callers to check again.
 
-Parse external input — JSON, environment variables, API responses — into domain types at the system boundary. In TypeScript, use Zod: every schema is a parser from `unknown` input to a typed output.
-
-```ts
-import * as z from "zod";
-
-// Schema defines both validation rules AND the resulting type
-const User = z.object({
-  id: z.string(),
-  email: z.email(),
-  roles: z.array(z.string()).min(1),
-});
-
-type User = z.infer<typeof User>;
-
-// Parse at the boundary — downstream code receives typed data
-function handleRequest(body: unknown): User {
-  return User.parse(body);
-}
-```
-
-- **Strengthen argument types.** Instead of accepting `T | undefined`, require callers to provide already-parsed data.
-- **Let schemas encode constraints.** If a function needs a non-empty array, positive number, or valid email, define a schema that guarantees it.
+For example, make `placeOrder` accept a `PositiveQuantity` instead of an unchecked number.
 
 # Rule: Keep Routine Runs Off External Hosts
 
@@ -170,20 +91,22 @@ Forks of upstream projects and vendored third-party code keep upstream's convent
 
 # Rule: Apply the Test Guidelines
 
-When deciding what to test, writing or reviewing tests, or fixing a bug (even without test changes):
-
+When deciding what to test, writing or reviewing tests, or fixing a bug even without test changes:
 Call the Skill tool with `test-guidelines`.
+If that tool isn't available, load the skill directly.
 
-In agents without that tool, load the skill directly.
+# Rule: Use `repoq` for Queries and PR Creation, Git and Forge CLIs for Other Changes
 
-# Rule: Use `repoq` for Repository Queries
+Use `repoq` for repository queries instead of parsing Git or forge CLI output. Prefer `--json` where supported. Check `repoq <command> --help` for the command's inputs and limitations.
 
-Use `repoq` for reading repository state instead of piping `git` or the forge CLI through `awk`/`jq`/`grep`. Each command handles edge cases (detached HEAD, unborn branches, missing auth) and, under `--json`, returns validated JSON. Open pull requests with `repoq pr create`, which uses the detected forge and takes the body from a file or stdin rather than an argument the shell would expand. When the body comes from a heredoc, quote the delimiter (`<<'EOF'`), because the shell expands an unquoted heredoc before `repoq` reads it. Use raw `git` for commit/push/merge, and the repo's forge CLI for the other forge-side mutations (issues, releases, PR edits) — `gh` for GitHub or `fgj` for Forgejo, per the detected provider.
+Open pull requests with `repoq pr create`. Supply the body with `--body-file <path>` or use `--body-file -` for stdin. Whenever a heredoc supplies the body, even through a file, quote the delimiter (`<<'EOF'`) to prevent shell expansion.
 
-Run the installed `repoq` command directly, and use `repoq --help` or `repoq <command> --help` when unsure of the subcommands. If `repoq` is not found, report that it is missing; do not fall back to `npx` or install it.
+Use Git for commits, pushes and local merges. For other forge changes, including merging pull requests and editing issues or releases, use `gh` for GitHub or `fgj` for Forgejo. With `fgj pr merge`, pass `--merge-method squash` unless the repository requires another method. Omitting the flag requests a merge commit.
+
+If `repoq` is missing, report that instead of installing it or using `npx`.
 
 # Rule: Upgrade Dependencies with `cargo update`
 
 Run `cargo update` from inside the Cargo project you intend to upgrade. It updates the whole workspace's `Cargo.lock` within the existing SemVer ranges, even from a member directory. Use `cargo update -p <package>` for a specific dependency. Edit `Cargo.toml` only to change the range itself, such as bumping `serde = "1.0"` to `serde = "2.0"`.
 
-For `0.x` versions, Cargo treats minor bumps as breaking — `"0.12"` reaches `0.12.x`, never `0.13.0`.
+With Cargo's default caret requirements, `"0.12"` allows `0.12.x` but not `0.13.0`, and `"0.0.3"` excludes even `0.0.4`.
