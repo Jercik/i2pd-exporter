@@ -42,15 +42,18 @@ If a Containerfile has arm64 branches, keep them even when the release publishes
 
 Use `-slim` Debian variants (e.g. `node:26-bookworm-slim`, `python:3.12-slim-bookworm`) as container base images — Alpine's musl libc breaks glibc prebuilt binaries and forces native-module rebuilds, and the base-image size savings become marginal once app dependencies land.
 
-# Rule: Set the Container UID in the Orchestrator, Not the Image
+# Rule: Set the Container UID in the Orchestrator and Configure Runtime Writes
 
-Do not create user accounts inside container images. Let the orchestrator (Quadlet `User=`/`Group=`, compose `user:`, Kubernetes `runAsUser`/`runAsGroup`) set the numeric non-root UID and GID the container runs as, and create the host account with that same explicit UID and GID. Send runtime writes to orchestrator-provided volumes or tmpfs.
+When configuring an image's user or writable paths, a container's host account or a launcher's user, group or volumes, or debugging container permission errors:
 
-A bare `docker run` or `podman run` has no orchestrator, so the image's `USER` decides who the container runs as, and an image without one runs as root. Keep a `USER` naming the numeric UID of an unprivileged account the base image already ships. Omit it only when every launcher of the image names a non-zero UID itself, as `--user`, `User=`, and `runAsUser` do; a `UserNS=` setting alone does not count.
+Call the Skill tool with `container-images`.
+If that tool isn't available, read `container-images/SKILL.md` at the path in your harness's skill catalog or under its skills directory. Report a missing skill instead of guessing.
 
-Only a sandbox guest base, as the `container-images` skill defines it, and every image built `FROM` one keep `USER root`. In such a base, a root process holds credentials the sandboxed agent must not read, and the agent runs as an unprivileged account the base image already ships, so the image still creates no account.
+Never create accounts in images. Send runtime writes to orchestrator-provided volumes or tmpfs. For unavoidable writes to an image path, follow the skill’s requirements for a writable root filesystem and path ownership.
 
-When writing an image's `USER` or writable paths, a launcher's user, group, or volumes, or a container's host account, or when debugging a container permission error, load the `container-images` skill.
+Only sandbox guest bases and their descendants keep `USER root`. The root process holds credentials the agent must not read. Run the agent under an existing unprivileged account.
+
+Otherwise set a numeric non-root UID and GID in the orchestrator. With direct ID mapping, create the host account with matching IDs. With remapping, use the mapped host IDs for bind-mounted data. Keep a numeric non-root `USER` fallback unless every launcher sets a nonzero UID. User namespaces alone don't count. Follow the skill for accountless images.
 
 # Rule: File Naming Matches Contents
 
@@ -110,3 +113,30 @@ If `repoq` is missing, report that instead of installing it or using `npx`.
 Run `cargo update` from inside the Cargo project you intend to upgrade. It updates the whole workspace's `Cargo.lock` within the existing SemVer ranges, even from a member directory. Use `cargo update -p <package>` for a specific dependency. Edit `Cargo.toml` only to change the range itself, such as bumping `serde = "1.0"` to `serde = "2.0"`.
 
 With Cargo's default caret requirements, `"0.12"` allows `0.12.x` but not `0.13.0`, and `"0.0.3"` excludes even `0.0.4`.
+
+# Rule: Make Rust Failures Visible
+
+Everywhere, including tests:
+
+- First try to fix the lint in code. Give every remaining `#[allow]` and `#[expect]` a `reason`.
+- Match repository enums without a catch-all so new variants break the build. Include a catch-all where Rust requires one for another crate’s `#[non_exhaustive]` enum, even within this repository.
+- Return an error enum when callers distinguish failures. For report-only errors use `anyhow` with `.context("...")` naming the file, URL or command. Put that context in a standard library error instead if the repository forbids third-party crates or the crate belongs to the root Cargo workspace and the root contains `scripts/build-native-executables.ts`.
+
+Outside tests:
+
+- Never use `.unwrap()`, even on locks or literals. Handle the failure, propagate it with `?` or use `.expect("...")` explaining why failure is impossible.
+- Never panic in `Drop` or signal-handling tasks or threads. Recover a poisoned lock with `PoisonError::into_inner` only if the protected data remains valid or you rebuild it before use. Otherwise stop that operation without using the data and report the failure. In `Drop`, use the stderr helper below and continue independent cleanup. In a signal task or thread, report the failure to the code responsible for shutting down the program.
+- Never use `[]` for string slices or map lookups. For arrays, slices and vectors, use it only when Clippy proves the bounds. A preceding bounds check doesn’t qualify. Otherwise iterate, use `.get()`, `split_once` or a slice pattern and handle missing values. Code computing many array or slice positions itself, such as a pixel loop, may opt out with `#[allow(clippy::indexing_slicing, reason = "...")]` on the smallest function or module that needs it. State what keeps the indexes in bounds.
+- Return, handle or log every `Err`. Don’t hide failures with `drop`, unused bindings or empty arms. Skip errors with `if let Ok(...)` or convert them to absence or defaults only if every possible error means missing or invalid input, even when Clippy suggests it. For I/O, locks, databases, processes, tasks and signals, treat only the expected error kind, such as `NotFound`, as absence.
+- Prefer infallible operations like `watch::Sender::send_replace` to discarding errors. Use guards that hide cleanup errors only if leftovers are harmless and nothing depends on cleanup finishing. As a last resort annotate one `let _ =` statement with `#[expect(clippy::let_underscore_must_use, reason = "...")]` explaining why no response is needed.
+- Use one non-panicking stderr helper per program for diagnostics that must not interrupt the caller, including in services, spawned threads or tasks, `Drop`, failed confirmations and code holding locks. Ignore failed writes there with the single-statement exception above. Use `eprintln!` only on a command’s main thread where a panic on write failure is safe.
+
+Outside tests, before adding, changing or reviewing stdout results or confirmations (except in build scripts), service supervision, connection errors or signal handling:
+
+Call the Skill tool with `rust-tools`.
+
+Without a Skill tool, read `rust-tools/SKILL.md` from the harness’s skill catalog or directory. Report a missing skill rather than guessing. Read the applicable Rust failure handling references. A failed confirmation must not invite repeating an irreversible change. A service must detect an unexpected task exit before shutdown.
+
+# Rule: Isolate Unsafe Rust
+
+Before writing `unsafe`, look for a safe standard library or crate API. If none fits, isolate the unsafe code in a small module and allow it there with `#![allow(unsafe_code, reason = "...")]`. The managed Clippy checks, where a repository has them, reject unsafe code that no `allow` covers. If `Cargo.toml` sets `unsafe_code = "forbid"`, no `allow` can override it. Ask the user before lowering that level. Follow a repository decision that limits unsafe code further.
